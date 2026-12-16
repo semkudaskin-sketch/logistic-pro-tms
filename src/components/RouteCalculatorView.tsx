@@ -1,265 +1,369 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Calculator,
   Route,
-  Clock,
   Fuel,
-  Wallet,
-  CalendarCheck,
   ThermometerSnowflake,
+  Clock,
   ArrowRight,
+  Wallet,
+  MapPin,
+  Sparkles,
 } from 'lucide-react';
-import { RouteCalcInput, RouteCalcResult, ThermoMode } from '../types/tms';
-import { buildRouteGeometry, geocodeCity, KNOWN_CITIES } from '../services/wialonService';
-import { FleetMap } from './FleetMap';
 import { NewTripDraft } from './FleetView';
+import {
+  calculateRouteWithYandex,
+  PlaceSuggestion,
+  searchRussiaSettlements,
+} from '../services/yandexRouteService';
 
 interface RouteCalculatorViewProps {
   onCreateTripFromCalc: (draft: Partial<NewTripDraft>) => void;
 }
 
-const CITY_CHIPS = [
-  'Новокузнецк',
-  'Новосибирск',
-  'Омск',
-  'Москва',
-  'Екатеринбург',
-  'Казань',
-  'Мурманск',
-  'Владивосток',
-];
-
-function suggestThermoFuelLph(tempC: number): number {
-  if (tempC <= -18) return 3.9;
-  if (tempC < 0) return 3.2;
-  if (tempC <= 6) return 2.5;
-  return 2.0;
-}
-
-function resolveThermoMode(tempC: number): ThermoMode {
-  if (tempC < 0) return 'frozen';
-  if (tempC <= 7) return 'chilled';
-  return 'warm';
-}
-
-function formatDateTimeRu(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
 export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
   onCreateTripFromCalc,
 }) => {
-  const nowLocalInput = new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 16);
+  const [origin, setOrigin] = useState('Новокузнецк');
+  const [destination, setDestination] = useState('Омск');
+  const [originCoords, setOriginCoords] = useState<[number, number] | null>([53.7575, 87.1361]);
+  const [destCoords, setDestCoords] = useState<[number, number] | null>([54.9885, 73.3242]);
 
-  const [input, setInput] = useState<RouteCalcInput>({
-    origin: 'Новокузнецк',
-    destination: 'Омск',
-    fuelConsumptionPer100Km: 33,
-    fuelPricePerLiter: 68,
-    avgSpeedKmh: 65,
-    driversCount: 1,
-    dailyDrivingHours: 9,
-    includeTolls: true,
-    tollMode: 'auto',
-    manualTollRub: 6500,
-    thermoEnabled: true,
-    targetTempC: -18,
-    thermoFuelLph: suggestThermoFuelLph(-18),
-    departureIso: nowLocalInput,
-  });
+  const [originSuggestions, setOriginSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [destSuggestions, setDestSuggestions] = useState<PlaceSuggestion[]>([]);
 
-  const [result, setResult] = useState<RouteCalcResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [distanceKm, setDistanceKm] = useState(1180);
+  const [avgSpeedKmh, setAvgSpeedKmh] = useState(68);
+  const [cargo, setCargo] = useState('Замороженная продукция');
+  const [weightTons, setWeightTons] = useState(18);
+  const [plannedUnloadAt, setPlannedUnloadAt] = useState('2026-12-18 18:00');
 
-  const handleTempChange = (tempVal: number) => {
-    setInput((prev) => ({
-      ...prev,
-      targetTempC: tempVal,
-      thermoFuelLph: suggestThermoFuelLph(tempVal),
-    }));
-  };
+  // Расход топлива тягача и ХОУ
+  const [fuelConsumptionPer100Km, setFuelConsumptionPer100Km] = useState(31);
+  const [fuelPriceRub, setFuelPriceRub] = useState(66);
+  const [thermoEnabled, setThermoEnabled] = useState(true);
+  const [targetTempC, setTargetTempC] = useState(-18);
+  const [thermoFuelLph, setThermoFuelLph] = useState(3.6);
 
-  const handleDriversSwitch = (count: 1 | 2) => {
-    setInput((prev) => ({
-      ...prev,
-      driversCount: count,
-      dailyDrivingHours: count === 2 ? 16 : 9,
-    }));
-  };
+  // ЗП водителя за сутки / смену (настраиваемая)
+  const [driverRatePerShift, setDriverRatePerShift] = useState(5500);
+  const [shiftHours, setShiftHours] = useState(24);
 
-  const handleCalculate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setLoading(true);
+  // Платные дороги: автооценка через Яндекс Карты
+  const [tollAutoEstimate, setTollAutoEstimate] = useState(true);
+  const [tollRatePerKm, setTollRatePerKm] = useState(7.5);
+  const [tollRoadRub, setTollRoadRub] = useState(0);
+  const [estimatedTollKm, setEstimatedTollKm] = useState(0);
+  const [routeSourceLabel, setRouteSourceLabel] = useState<string>('Ручной ввод / стартовые данные');
 
+  const [calculatingRoute, setCalculatingRoute] = useState(false);
+  const [routeError, setRouteError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      searchRussiaSettlements(origin).then((items) => {
+        if (active) setOriginSuggestions(items);
+      });
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [origin]);
+
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      searchRussiaSettlements(destination).then((items) => {
+        if (active) setDestSuggestions(items);
+      });
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [destination]);
+
+  const handleCalculateViaYandex = async () => {
+    setRouteError(null);
+    setCalculatingRoute(true);
     try {
-      const startCoords = await geocodeCity(input.origin);
-      const endCoords = await geocodeCity(input.destination);
+      let startCoords = originCoords;
+      let endCoords = destCoords;
+
+      if (!startCoords) {
+        const foundOrigin = await searchRussiaSettlements(origin);
+        if (foundOrigin[0]) {
+          startCoords = foundOrigin[0].coords;
+          setOriginCoords(startCoords);
+        }
+      }
+
+      if (!endCoords) {
+        const foundDest = await searchRussiaSettlements(destination);
+        if (foundDest[0]) {
+          endCoords = foundDest[0].coords;
+          setDestCoords(endCoords);
+        }
+      }
 
       if (!startCoords || !endCoords) {
-        setErrorMsg('Не удалось определить координаты одного из городов. Проверьте название или выберите из подсказок.');
-        setLoading(false);
+        setRouteError('Укажите корректные населённые пункты РФ для расчёта.');
         return;
       }
 
-      const geom = await buildRouteGeometry(startCoords, endCoords);
-      const distanceKm = geom.distanceKm;
-
-      const safeSpeed = Math.max(25, input.avgSpeedKmh || 65);
-      const drivingHours = Number((distanceKm / safeSpeed).toFixed(1));
-
-      const dailyCap = Math.max(4, input.dailyDrivingHours || (input.driversCount === 2 ? 16 : 9));
-      const drivingDaysNeeded = Math.max(1, Math.ceil(drivingHours / dailyCap));
-      const restAndStopHours =
-        input.driversCount === 1
-          ? Number(((drivingDaysNeeded - 1) * 15 + Math.max(1, drivingHours / 4.5)).toFixed(1))
-          : Number(((drivingDaysNeeded - 1) * 8 + Math.max(1, drivingHours / 6)).toFixed(1));
-
-      const totalHours = Number((drivingHours + restAndStopHours).toFixed(1));
-      const daysEstimate = Number((totalHours / 24).toFixed(1));
-
-      const tractorFuelLiters = Math.round((distanceKm * input.fuelConsumptionPer100Km) / 100);
-      const thermoFuelLiters = input.thermoEnabled
-        ? Math.round(totalHours * input.thermoFuelLph)
-        : 0;
-      const totalFuelLiters = tractorFuelLiters + thermoFuelLiters;
-      const fuelCostRub = Math.round(totalFuelLiters * input.fuelPricePerLiter);
-
-      const estimatedAutoTolls = Math.round(distanceKm * 4.2);
-      const tollCostRub = !input.includeTolls
-        ? 0
-        : input.tollMode === 'manual'
-        ? Math.max(0, Math.round(input.manualTollRub))
-        : estimatedAutoTolls;
-
-      const totalCostRub = fuelCostRub + tollCostRub;
-
-      const depMs = new Date(input.departureIso).getTime() || Date.now();
-      const etaIso = new Date(depMs + totalHours * 3600 * 1000).toISOString();
-
-      setResult({
-        distanceKm,
-        drivingHours,
-        restAndStopHours,
-        totalHours,
-        daysEstimate,
-        tractorFuelLiters,
-        thermoFuelLiters,
-        totalFuelLiters,
-        fuelCostRub,
-        tollCostRub,
-        totalCostRub,
-        etaIso,
-        routeCoords: geom.coords,
-        sourceNote: geom.isFallback
-          ? 'Расчёт по координатам с коэффициентом кривизны дорог 1.25 (резервный режим)'
-          : 'Маршрут построен по дорогам OpenStreetMap / OSRM',
+      const estimate = await calculateRouteWithYandex({
+        originCoords: startCoords,
+        destinationCoords: endCoords,
+        tollRatePerKm,
+        avgSpeedKmh,
       });
+
+      setDistanceKm(estimate.distanceKm);
+      setEstimatedTollKm(estimate.tollKm);
+      if (tollAutoEstimate) {
+        setTollRoadRub(estimate.estimatedTollRub);
+      }
+      setRouteSourceLabel(
+        estimate.source === 'yandex'
+          ? 'Яндекс Карты (геокодер и маршрутизатор)'
+          : 'Резервный расчёт по дорогам (OSRM)'
+      );
     } catch {
-      setErrorMsg('Ошибка при расчёте маршрута. Попробуйте повторить.');
+      setRouteError('Не удалось получить километраж. Проверьте названия населённых пунктов.');
     } finally {
-      setLoading(false);
+      setCalculatingRoute(false);
     }
   };
 
-  const handleTransferToTrip = () => {
-    const formattedUnload = result ? formatDateTimeRu(result.etaIso) : '2026-12-18 18:00';
+  // Расчёт времени в пути, смен водителя и сметы
+  const drivingHours = distanceKm / Math.max(20, avgSpeedKmh);
+  const restBreaksHours = Math.floor(drivingHours / 4.5) * 0.75;
+  const totalTripHours = drivingHours + restBreaksHours;
+  const shiftsCount = Math.max(1, Math.ceil(totalTripHours / Math.max(1, shiftHours)));
+
+  const tractorFuelLiters = (distanceKm / 100) * fuelConsumptionPer100Km;
+  const thermoFuelLiters = thermoEnabled ? totalTripHours * thermoFuelLph : 0;
+  const totalFuelLiters = tractorFuelLiters + thermoFuelLiters;
+  const fuelCostRub = totalFuelLiters * fuelPriceRub;
+
+  const driverSalaryRub = shiftsCount * driverRatePerShift;
+  const activeTollRub = tollAutoEstimate
+    ? Math.round(estimatedTollKm * tollRatePerKm)
+    : tollRoadRub;
+
+  const totalEstimateRub = Math.round(fuelCostRub + driverSalaryRub + activeTollRub);
+
+  const handleSendToFleet = () => {
     onCreateTripFromCalc({
-      origin: input.origin,
-      destination: input.destination,
-      plannedUnloadAt: formattedUnload,
-      thermoEnabled: input.thermoEnabled,
-      thermoMode: input.thermoEnabled ? resolveThermoMode(input.targetTempC) : 'off',
-      targetTempC: input.targetTempC,
-      thermoFuelLph: input.thermoFuelLph,
+      origin,
+      destination,
+      cargo,
+      weightTons,
+      plannedUnloadAt,
+      thermoEnabled,
+      thermoMode: thermoEnabled ? (targetTempC <= 0 ? 'frozen' : 'chilled') : 'off',
+      targetTempC,
+      thermoFuelLph,
     });
   };
 
   return (
-    <div className="space-y-6">
-      <form onSubmit={handleCalculate} className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5">
-        <div className="flex items-center justify-between flex-wrap gap-2">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5">
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
           <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center">
               <Calculator className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-xl font-bold text-slate-900">Калькулятор рейса и себестоимости</h1>
+              <h1 className="text-lg font-bold text-slate-900">Расчёт маршрута и себестоимости</h1>
               <p className="text-xs text-slate-500">
-                Пробег, время с учётом РТО, топливо тягача и рефрижератора, платные трассы
+                Любые населённые пункты РФ, километраж через Яндекс Карты, смены водителя и ХОУ
               </p>
             </div>
           </div>
+          <span className="text-[11px] text-slate-400 hidden sm:inline">{routeSourceLabel}</span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Откуда</label>
-            <input
-              type="text"
-              required
-              list="cities-list"
-              value={input.origin}
-              onChange={(e) => setInput({ ...input, origin: e.target.value })}
-              placeholder="Например: Новокузнецк"
-              className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
-            <div className="flex flex-wrap gap-1.5 mt-2">
-              {CITY_CHIPS.slice(0, 4).map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setInput({ ...input, origin: c })}
-                  className="px-2 py-0.5 text-[11px] rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700"
-                >
-                  {c}
-                </button>
-              ))}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="relative">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Откуда (город, посёлок, село в РФ)
+            </label>
+            <div className="relative">
+              <MapPin className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={origin}
+                onChange={(e) => {
+                  setOrigin(e.target.value);
+                  setOriginCoords(null);
+                }}
+                placeholder="Например: Новокузнецк или пгт Шерегеш"
+                className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-xl"
+              />
             </div>
+            {originSuggestions.length > 0 && originCoords === null && (
+              <div className="mt-1 border border-slate-200 rounded-xl bg-white shadow-md max-h-40 overflow-y-auto divide-y divide-slate-100 text-xs">
+                {originSuggestions.map((s, idx) => (
+                  <button
+                    key={`${s.label}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setOrigin(s.label);
+                      setOriginCoords(s.coords);
+                      setOriginSuggestions([]);
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-indigo-50 text-slate-700"
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
+          <div className="relative">
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Куда (город, посёлок, село в РФ)
+            </label>
+            <div className="relative">
+              <MapPin className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={destination}
+                onChange={(e) => {
+                  setDestination(e.target.value);
+                  setDestCoords(null);
+                }}
+                placeholder="Например: Омск или с. Коченево"
+                className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-xl"
+              />
+            </div>
+            {destSuggestions.length > 0 && destCoords === null && (
+              <div className="mt-1 border border-slate-200 rounded-xl bg-white shadow-md max-h-40 overflow-y-auto divide-y divide-slate-100 text-xs">
+                {destSuggestions.map((s, idx) => (
+                  <button
+                    key={`${s.label}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setDestination(s.label);
+                      setDestCoords(s.coords);
+                      setDestSuggestions([]);
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-indigo-50 text-slate-700"
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-indigo-50/60 border border-indigo-200/70 rounded-xl px-3.5 py-2.5">
+          <div className="text-xs text-slate-700">
+            Километраж: <strong>{distanceKm} км</strong>
+            {estimatedTollKm > 0 && (
+              <span className="text-indigo-700 ml-2">· платный участок ~{estimatedTollKm} км</span>
+            )}
+          </div>
+          <button
+            type="button"
+            disabled={calculatingRoute}
+            onClick={handleCalculateViaYandex}
+            className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 transition"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{calculatingRoute ? 'Считаем...' : 'Рассчитать км через Яндекс Карты'}</span>
+          </button>
+        </div>
+
+        {routeError && (
+          <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+            {routeError}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Куда</label>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Расстояние (км)
+            </label>
             <input
-              type="text"
-              required
-              list="cities-list"
-              value={input.destination}
-              onChange={(e) => setInput({ ...input, destination: e.target.value })}
-              placeholder="Например: Омск"
-              className="w-full px-3.5 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              type="number"
+              min="1"
+              value={distanceKm}
+              onChange={(e) => setDistanceKm(Number(e.target.value))}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
             />
-            <div className="flex flex-wrap gap-1.5 mt-2">
-              {CITY_CHIPS.slice(4).map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setInput({ ...input, destination: c })}
-                  className="px-2 py-0.5 text-[11px] rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700"
-                >
-                  {c}
-                </button>
-              ))}
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Средняя скорость (км/ч)
+            </label>
+            <input
+              type="number"
+              min="20"
+              max="110"
+              value={avgSpeedKmh}
+              onChange={(e) => setAvgSpeedKmh(Number(e.target.value))}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Вес груза (т)</label>
+            <input
+              type="number"
+              step="0.1"
+              min="0.1"
+              value={weightTons}
+              onChange={(e) => setWeightTons(Number(e.target.value))}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
+            />
+          </div>
+        </div>
+
+        {/* ЗП водителя за сутки / смену */}
+        <div className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-200/80 space-y-3">
+          <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+            <Wallet className="w-4 h-4 text-emerald-700" />
+            <span>Зарплата водителя за сутки / смену</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                Ставка за 1 смену / сутки (₽)
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="100"
+                value={driverRatePerShift}
+                onChange={(e) => setDriverRatePerShift(Number(e.target.value))}
+                className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg bg-white"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                Длительность одной смены (ч)
+              </label>
+              <input
+                type="number"
+                min="8"
+                max="48"
+                value={shiftHours}
+                onChange={(e) => setShiftHours(Number(e.target.value))}
+                className="w-full px-3 py-1.5 text-sm border border-slate-300 rounded-lg bg-white"
+              />
             </div>
           </div>
         </div>
 
-        <datalist id="cities-list">
-          {Object.keys(KNOWN_CITIES).map((city) => (
-            <option key={city} value={city.charAt(0).toUpperCase() + city.slice(1)} />
-          ))}
-        </datalist>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2 border-t border-slate-100">
+        {/* Топливо и ХОУ */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Расход тягача (л / 100 км)
@@ -267,16 +371,11 @@ export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
             <input
               type="number"
               step="0.5"
-              min="15"
-              max="65"
-              value={input.fuelConsumptionPer100Km}
-              onChange={(e) =>
-                setInput({ ...input, fuelConsumptionPer100Km: Number(e.target.value) })
-              }
+              value={fuelConsumptionPer100Km}
+              onChange={(e) => setFuelConsumptionPer100Km(Number(e.target.value))}
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
             />
           </div>
-
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Цена дизеля (₽ / л)
@@ -284,283 +383,208 @@ export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
             <input
               type="number"
               step="0.5"
-              min="30"
-              max="150"
-              value={input.fuelPricePerLiter}
-              onChange={(e) => setInput({ ...input, fuelPricePerLiter: Number(e.target.value) })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Средняя скорость (км/ч)
-            </label>
-            <input
-              type="number"
-              min="30"
-              max="100"
-              value={input.avgSpeedKmh}
-              onChange={(e) => setInput({ ...input, avgSpeedKmh: Number(e.target.value) })}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Дата выезда</label>
-            <input
-              type="datetime-local"
-              value={input.departureIso}
-              onChange={(e) => setInput({ ...input, departureIso: e.target.value })}
+              value={fuelPriceRub}
+              onChange={(e) => setFuelPriceRub(Number(e.target.value))}
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 pt-2 border-t border-slate-100">
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
-            <div className="text-xs font-bold text-slate-800">Режим труда и отдыха (РТО)</div>
-            <div className="inline-flex rounded-xl bg-white border border-slate-200 p-0.5 text-xs w-full">
-              <button
-                type="button"
-                onClick={() => handleDriversSwitch(1)}
-                className={`flex-1 py-1.5 rounded-lg font-semibold ${
-                  input.driversCount === 1 ? 'bg-indigo-600 text-white' : 'text-slate-600'
-                }`}
-              >
-                1 водитель
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDriversSwitch(2)}
-                className={`flex-1 py-1.5 rounded-lg font-semibold ${
-                  input.driversCount === 2 ? 'bg-indigo-600 text-white' : 'text-slate-600'
-                }`}
-              >
-                2 водителя (экипаж)
-              </button>
+        <div className="p-4 rounded-xl bg-sky-50/70 border border-sky-200/80 space-y-3">
+          <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={thermoEnabled}
+              onChange={(e) => setThermoEnabled(e.target.checked)}
+              className="rounded border-slate-300 text-indigo-600"
+            />
+            <span>Рефрижератор / работа ХОУ на маршруте</span>
+          </label>
+
+          {thermoEnabled && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Температура (°C)
+                </label>
+                <input
+                  type="number"
+                  value={targetTempC}
+                  onChange={(e) => setTargetTempC(Number(e.target.value))}
+                  className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Расход ХОУ (л/ч)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={thermoFuelLph}
+                  onChange={(e) => setThermoFuelLph(Number(e.target.value))}
+                  className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
             </div>
+          )}
+        </div>
+
+        {/* Платные дороги: автооценка через Яндекс Карты */}
+        <div className="p-4 rounded-xl bg-amber-50/50 border border-amber-200/80 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={tollAutoEstimate}
+                onChange={(e) => setTollAutoEstimate(e.target.checked)}
+                className="rounded border-slate-300 text-indigo-600"
+              />
+              <span>Платная дорога — автооценка через Яндекс Карты</span>
+            </label>
+          </div>
+
+          {tollAutoEstimate ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Тариф платного участка (₽ / км)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  value={tollRatePerKm}
+                  onChange={(e) => setTollRatePerKm(Number(e.target.value))}
+                  className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+              <div className="text-xs text-slate-700 bg-white border border-amber-200 rounded-lg px-3 py-2">
+                Платный участок: <strong>{estimatedTollKm} км</strong> →{' '}
+                <strong>{activeTollRub.toLocaleString('ru-RU')} ₽</strong>
+              </div>
+            </div>
+          ) : (
             <div>
-              <label className="block text-[11px] text-slate-600 mb-1">
-                Вождение в сутки (ч, норма 1 вод.: ~9 ч / 600–650 км)
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                Платные дороги вручную (₽)
               </label>
               <input
                 type="number"
-                min="4"
-                max="22"
-                value={input.dailyDrivingHours}
-                onChange={(e) =>
-                  setInput({ ...input, dailyDrivingHours: Number(e.target.value) })
-                }
-                className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                min="0"
+                step="100"
+                value={tollRoadRub}
+                onChange={(e) => setTollRoadRub(Number(e.target.value))}
+                className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
               />
             </div>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-800">Платные дороги</span>
-              <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={input.includeTolls}
-                  onChange={(e) => setInput({ ...input, includeTolls: e.target.checked })}
-                  className="rounded border-slate-300 text-indigo-600"
-                />
-                <span>Учитывать</span>
-              </label>
-            </div>
-
-            {input.includeTolls && (
-              <>
-                <div className="inline-flex rounded-xl bg-white border border-slate-200 p-0.5 text-xs w-full">
-                  <button
-                    type="button"
-                    onClick={() => setInput({ ...input, tollMode: 'auto' })}
-                    className={`flex-1 py-1.5 rounded-lg font-semibold ${
-                      input.tollMode === 'auto' ? 'bg-slate-900 text-white' : 'text-slate-600'
-                    }`}
-                  >
-                    Авто-оценка
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setInput({ ...input, tollMode: 'manual' })}
-                    className={`flex-1 py-1.5 rounded-lg font-semibold ${
-                      input.tollMode === 'manual' ? 'bg-slate-900 text-white' : 'text-slate-600'
-                    }`}
-                  >
-                    Вручную (₽)
-                  </button>
-                </div>
-
-                {input.tollMode === 'manual' ? (
-                  <input
-                    type="number"
-                    min="0"
-                    step="100"
-                    value={input.manualTollRub}
-                    onChange={(e) => setInput({ ...input, manualTollRub: Number(e.target.value) })}
-                    className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-                  />
-                ) : (
-                  <p className="text-[11px] text-slate-500 leading-snug">
-                    Ориентировочная оценка по пробегу. Точные тарифы зависят от трассы, класса ТС и транспондера.
-                  </p>
-                )}
-              </>
-            )}
-          </div>
-
-          <div className="p-4 rounded-2xl bg-sky-50/70 border border-sky-200/80 space-y-3">
-            <label className="flex items-center gap-2 text-xs font-bold text-slate-900 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={input.thermoEnabled}
-                onChange={(e) => setInput({ ...input, thermoEnabled: e.target.checked })}
-                className="rounded border-slate-300 text-indigo-600"
-              />
-              <ThermometerSnowflake className="w-4 h-4 text-sky-600" />
-              <span>Едет в температурном режиме</span>
-            </label>
-
-            {input.thermoEnabled && (
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                    Температура (°C)
-                  </label>
-                  <input
-                    type="number"
-                    min="-25"
-                    max="20"
-                    value={input.targetTempC}
-                    onChange={(e) => handleTempChange(Number(e.target.value))}
-                    className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                    Расход ХОУ (л/ч)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0.5"
-                    max="10"
-                    value={input.thermoFuelLph}
-                    onChange={(e) =>
-                      setInput({ ...input, thermoFuelLph: Number(e.target.value) })
-                    }
-                    className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {errorMsg && (
-          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700">
-            {errorMsg}
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <button
-            type="submit"
-            disabled={loading}
-            className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-semibold flex items-center gap-2 shadow-xs transition"
-          >
-            <Route className="w-4 h-4" />
-            <span>{loading ? 'Строим маршрут...' : 'Рассчитать маршрут'}</span>
-          </button>
-
-          {result && (
-            <button
-              type="button"
-              onClick={handleTransferToTrip}
-              className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold flex items-center gap-2 transition"
-            >
-              <span>Создать рейс из расчёта</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
           )}
         </div>
-      </form>
 
-      {result && (
-        <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
-              <div className="text-xs text-slate-500 font-medium flex items-center gap-1.5">
-                <Route className="w-4 h-4 text-indigo-600" />
-                <span>Расстояние</span>
-              </div>
-              <div className="text-2xl font-bold text-slate-900 mt-1.5">
-                {result.distanceKm.toLocaleString('ru-RU')} км
-              </div>
-              <div className="text-[11px] text-slate-400 mt-1">{result.sourceNote}</div>
-            </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Груз</label>
+            <input
+              type="text"
+              value={cargo}
+              onChange={(e) => setCargo(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Плановая выгрузка
+            </label>
+            <input
+              type="text"
+              value={plannedUnloadAt}
+              onChange={(e) => setPlannedUnloadAt(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
+            />
+          </div>
+        </div>
+      </div>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
-              <div className="text-xs text-slate-500 font-medium flex items-center gap-1.5">
-                <Clock className="w-4 h-4 text-indigo-600" />
-                <span>Время в пути и РТО</span>
-              </div>
-              <div className="text-2xl font-bold text-slate-900 mt-1.5">
-                ~{result.daysEstimate} сут.
-              </div>
-              <div className="text-[11px] text-slate-500 mt-1">
-                {result.drivingHours} ч за рулём + {result.restAndStopHours} ч отдых ({result.totalHours} ч всего)
-              </div>
-            </div>
+      <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col justify-between space-y-5">
+        <div className="space-y-4">
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-600">
+            <Route className="w-4 h-4" />
+            <span>Итог расчёта рейса</span>
+          </div>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
-              <div className="text-xs text-slate-500 font-medium flex items-center gap-1.5">
-                <Fuel className="w-4 h-4 text-indigo-600" />
-                <span>Расход топлива</span>
-              </div>
-              <div className="text-2xl font-bold text-slate-900 mt-1.5">
-                {result.totalFuelLiters.toLocaleString('ru-RU')} л
-              </div>
-              <div className="text-[11px] text-slate-500 mt-1">
-                Тягач: {result.tractorFuelLiters} л
-                {input.thermoEnabled ? ` + ХОУ: ${result.thermoFuelLiters} л` : ''}
-              </div>
-            </div>
+          <div className="text-lg font-bold text-slate-900">
+            {origin} → {destination}
+          </div>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
-              <div className="text-xs text-slate-500 font-medium flex items-center gap-1.5">
-                <Wallet className="w-4 h-4 text-indigo-600" />
-                <span>Затраты (топливо + платка)</span>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70">
+              <div className="text-[11px] text-slate-500 flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5" /> Время с учётом РТО
               </div>
-              <div className="text-2xl font-bold text-slate-900 mt-1.5">
-                {result.totalCostRub.toLocaleString('ru-RU')} ₽
+              <div className="text-lg font-bold text-slate-900 mt-1">
+                {totalTripHours.toFixed(1)} ч
               </div>
-              <div className="text-[11px] text-slate-500 mt-1">
-                Топливо: {result.fuelCostRub.toLocaleString('ru-RU')} ₽ · Платные:{' '}
-                {result.tollCostRub.toLocaleString('ru-RU')} ₽
+              <div className="text-[11px] text-slate-400">
+                Смен / суток: <strong>{shiftsCount}</strong>
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs">
-              <div className="text-xs text-slate-500 font-medium flex items-center gap-1.5">
-                <CalendarCheck className="w-4 h-4 text-indigo-600" />
-                <span>Прибытие (ориентир)</span>
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70">
+              <div className="text-[11px] text-slate-500 flex items-center gap-1">
+                <Fuel className="w-3.5 h-3.5" /> Всего топлива
               </div>
-              <div className="text-base font-bold text-slate-900 mt-2">
-                {formatDateTimeRu(result.etaIso)}
+              <div className="text-lg font-bold text-slate-900 mt-1">
+                {Math.round(totalFuelLiters)} л
               </div>
-              <div className="text-[11px] text-slate-500 mt-1">
-                {input.origin} → {input.destination}
-              </div>
+              {thermoEnabled && (
+                <div className="text-[11px] text-sky-700 flex items-center gap-1">
+                  <ThermometerSnowflake className="w-3 h-3" /> ХОУ: {Math.round(thermoFuelLiters)} л
+                </div>
+              )}
             </div>
           </div>
 
-          <FleetMap trucks={[]} routeCoords={result.routeCoords} heightClass="h-[360px]" />
-        </>
-      )}
+          <div className="border-t border-slate-100 pt-4 space-y-2 text-xs">
+            <div className="flex justify-between text-slate-600">
+              <span>Дизель (тягач + ХОУ)</span>
+              <span className="font-semibold text-slate-800">
+                {Math.round(fuelCostRub).toLocaleString('ru-RU')} ₽
+              </span>
+            </div>
+            <div className="flex justify-between text-slate-600">
+              <span>
+                ЗП водителя ({shiftsCount} смен × {driverRatePerShift.toLocaleString('ru-RU')} ₽)
+              </span>
+              <span className="font-semibold text-slate-800">
+                {driverSalaryRub.toLocaleString('ru-RU')} ₽
+              </span>
+            </div>
+            <div className="flex justify-between text-slate-600">
+              <span>
+                Платные дороги ({tollAutoEstimate ? `авто · ${estimatedTollKm} км` : 'ручной ввод'})
+              </span>
+              <span className="font-semibold text-slate-800">
+                {activeTollRub.toLocaleString('ru-RU')} ₽
+              </span>
+            </div>
+            <div className="flex justify-between items-baseline pt-3 border-t border-slate-200 text-sm">
+              <span className="font-bold text-slate-900">Итого расходов на рейс</span>
+              <span className="text-xl font-extrabold text-indigo-700">
+                {totalEstimateRub.toLocaleString('ru-RU')} ₽
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleSendToFleet}
+          className="w-full py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition shadow-xs"
+        >
+          <span>Передать в назначение рейса</span>
+          <ArrowRight className="w-4 h-4" />
+        </button>
+      </div>
     </div>
   );
 };
