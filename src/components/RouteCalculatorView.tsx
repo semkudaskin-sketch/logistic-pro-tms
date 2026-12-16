@@ -137,14 +137,22 @@ export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
     }
   };
 
-  // Расчёт времени в пути, смен водителя и сметы
+  // Расчёт по режиму труда и отдыха (РТО):
+  // 1. Чистое время за рулём по средней скорости
+  // 2. Короткие паузы 45 мин (0.75 ч) после каждых 4.5 ч вождения
+  // 3. Суточный отдых 11 ч за каждые 9 ч вождения (если рейс длиннее одного рабочего дня)
   const drivingHours = distanceKm / Math.max(20, avgSpeedKmh);
-  const restBreaksHours = Math.floor(drivingHours / 4.5) * 0.75;
-  const totalTripHours = drivingHours + restBreaksHours;
-  const shiftsCount = Math.max(1, Math.ceil(totalTripHours / Math.max(1, shiftHours)));
+  const shortBreaksCount = Math.max(0, Math.ceil(drivingHours / 4.5) - 1);
+  const shortBreaksHours = shortBreaksCount * 0.75;
+  const dailyRestCount = drivingHours > 9 ? Math.floor((drivingHours - 0.01) / 9) : 0;
+  const dailyRestHours = dailyRestCount * 11;
+
+  const totalTripHoursRto = drivingHours + shortBreaksHours + dailyRestHours;
+  const totalTripDaysRto = totalTripHoursRto / 24;
+  const shiftsCount = Math.max(1, Math.ceil(totalTripHoursRto / Math.max(1, shiftHours)));
 
   const tractorFuelLiters = (distanceKm / 100) * fuelConsumptionPer100Km;
-  const thermoFuelLiters = thermoEnabled ? totalTripHours * thermoFuelLph : 0;
+  const thermoFuelLiters = thermoEnabled ? totalTripHoursRto * thermoFuelLph : 0;
   const totalFuelLiters = tractorFuelLiters + thermoFuelLiters;
   const fuelCostRub = totalFuelLiters * fuelPriceRub;
 
@@ -180,7 +188,7 @@ export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
             <div>
               <h1 className="text-lg font-bold text-slate-900">Расчёт маршрута и себестоимости</h1>
               <p className="text-xs text-slate-500">
-                Любые населённые пункты РФ, километраж через Яндекс Карты, смены водителя и ХОУ
+                Населённые пункты РФ, километраж, время прохождения по РТО, смены водителя и ХОУ
               </p>
             </div>
           </div>
@@ -430,7 +438,7 @@ export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
           )}
         </div>
 
-        {/* Платные дороги: автооценка через Яндекс Карты */}
+        {/* Платные дороги */}
         <div className="p-4 rounded-xl bg-amber-50/50 border border-amber-200/80 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
@@ -509,24 +517,50 @@ export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
         <div className="space-y-4">
           <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-600">
             <Route className="w-4 h-4" />
-            <span>Итог расчёта рейса</span>
+            <span>Итог расчёта и РТО</span>
           </div>
 
           <div className="text-lg font-bold text-slate-900">
             {origin} → {destination}
           </div>
 
+          {/* Блок прохождения маршрута по РТО */}
+          <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 space-y-2 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-indigo-950 flex items-center gap-1.5">
+                <Clock className="w-4 h-4 text-indigo-600" />
+                <span>Время в пути по РТО</span>
+              </span>
+              <span className="text-base font-extrabold text-indigo-700">
+                {totalTripHoursRto.toFixed(1)} ч ({totalTripDaysRto.toFixed(1)} сут)
+              </span>
+            </div>
+
+            <div className="pt-1 border-t border-indigo-200/60 space-y-1 text-[11px] text-slate-700">
+              <div className="flex justify-between">
+                <span>Чистое время за рулём ({avgSpeedKmh} км/ч)</span>
+                <span className="font-semibold">{drivingHours.toFixed(1)} ч</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Паузы по 45 мин (каждые 4,5 ч)</span>
+                <span className="font-semibold">
+                  {shortBreaksCount} шт. ({shortBreaksHours.toFixed(2)} ч)
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Суточный отдых по 11 ч</span>
+                <span className="font-semibold">
+                  {dailyRestCount} раз ({dailyRestHours} ч)
+                </span>
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70">
-              <div className="text-[11px] text-slate-500 flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5" /> Время с учётом РТО
-              </div>
-              <div className="text-lg font-bold text-slate-900 mt-1">
-                {totalTripHours.toFixed(1)} ч
-              </div>
-              <div className="text-[11px] text-slate-400">
-                Смен / суток: <strong>{shiftsCount}</strong>
-              </div>
+              <div className="text-[11px] text-slate-500">Смен / суток водителя</div>
+              <div className="text-lg font-bold text-slate-900 mt-1">{shiftsCount} смен</div>
+              <div className="text-[11px] text-slate-400">по {shiftHours} ч на смену</div>
             </div>
 
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70">

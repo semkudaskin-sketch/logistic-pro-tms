@@ -19,6 +19,8 @@ export interface NewTripDraft {
   destination: string;
   cargo: string;
   weightTons: number;
+  loadingDate: string;
+  loadingTime: string;
   plannedUnloadAt: string;
   thermoEnabled: boolean;
   thermoMode: ThermoMode;
@@ -80,6 +82,8 @@ export const FleetView: React.FC<FleetViewProps> = ({
     destination: 'Новосибирск',
     cargo: 'Сборный груз / паллеты',
     weightTons: 18,
+    loadingDate: '2026-12-17',
+    loadingTime: '09:00',
     plannedUnloadAt: '2026-12-18 14:00',
     thermoEnabled: false,
     thermoMode: 'frozen',
@@ -96,6 +100,8 @@ export const FleetView: React.FC<FleetViewProps> = ({
         destination: prefillDraft.destination ?? prev.destination,
         cargo: prefillDraft.cargo ?? prev.cargo,
         weightTons: prefillDraft.weightTons ?? prev.weightTons,
+        loadingDate: prefillDraft.loadingDate ?? prev.loadingDate,
+        loadingTime: prefillDraft.loadingTime ?? prev.loadingTime,
         plannedUnloadAt: prefillDraft.plannedUnloadAt ?? prev.plannedUnloadAt,
         thermoEnabled: prefillDraft.thermoEnabled ?? prev.thermoEnabled,
         thermoMode: prefillDraft.thermoMode ?? prev.thermoMode,
@@ -249,6 +255,8 @@ export const FleetView: React.FC<FleetViewProps> = ({
           {filteredTrucks.map((truck) => {
             const badge = STATUS_BADGE[truck.status];
             const isSelected = truck.id === selectedTruckId;
+            const activeTrip = truck.trips.find((tr) => tr.status === 'active');
+
             return (
               <div
                 key={truck.id}
@@ -291,12 +299,16 @@ export const FleetView: React.FC<FleetViewProps> = ({
                     </span>
                   </div>
                   <div>
-                    <span className="text-slate-400">Выгрузка (план): </span>
-                    <span className="font-medium text-slate-700">{truck.plannedUnloadAt}</span>
+                    <span className="text-slate-400">Погрузка: </span>
+                    <span className="font-medium text-slate-700">
+                      {activeTrip?.loadingDate
+                        ? `${activeTrip.loadingDate} ${activeTrip.loadingTime || ''}`
+                        : '—'}
+                    </span>
                   </div>
                   <div>
-                    <span className="text-slate-400">Скорость: </span>
-                    <span className="font-medium text-slate-700">{truck.speedKmh} км/ч</span>
+                    <span className="text-slate-400">Выгрузка (план): </span>
+                    <span className="font-medium text-slate-700">{truck.plannedUnloadAt}</span>
                   </div>
                 </div>
 
@@ -447,8 +459,11 @@ export const FleetView: React.FC<FleetViewProps> = ({
                         <div className="text-slate-500 flex items-center gap-1.5">
                           <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                           <span>
-                            Выгрузка (план): <strong>{trip.plannedUnloadAt}</strong> · ETA:{' '}
-                            {trip.etaAt}
+                            Погрузка:{' '}
+                            <strong>
+                              {trip.loadingDate || '—'} {trip.loadingTime || ''}
+                            </strong>{' '}
+                            · Выгрузка: <strong>{trip.plannedUnloadAt}</strong>
                           </span>
                         </div>
                         {trip.thermoEnabled && (
@@ -560,6 +575,34 @@ export const FleetView: React.FC<FleetViewProps> = ({
                   value={formState.weightTons}
                   onChange={(e) => setFormState({ ...formState, weightTons: Number(e.target.value) })}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
+                />
+              </div>
+            </div>
+
+            {/* Дата погрузки (календарь) и время погрузки (отдельное окошко) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Дата погрузки (календарь)
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={formState.loadingDate}
+                  onChange={(e) => setFormState({ ...formState, loadingDate: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Время погрузки
+                </label>
+                <input
+                  type="time"
+                  required
+                  value={formState.loadingTime}
+                  onChange={(e) => setFormState({ ...formState, loadingTime: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
                 />
               </div>
             </div>

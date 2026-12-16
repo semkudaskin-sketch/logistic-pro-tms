@@ -88,6 +88,8 @@ export function App() {
           weightTons: draft.weightTons,
           origin: draft.origin,
           destination: draft.destination,
+          loadingDate: draft.loadingDate,
+          loadingTime: draft.loadingTime,
           plannedUnloadAt: draft.plannedUnloadAt,
           etaAt: draft.plannedUnloadAt,
           status: 'active' as const,
@@ -130,7 +132,7 @@ export function App() {
         {
           id: `ev-${Date.now()}`,
           time: nowTime,
-          text: `Назначен новый рейс: сцепке ${assignedLabel} (${draft.weightTons} т).`,
+          text: `Назначен рейс сцепке ${assignedLabel} (${draft.weightTons} т), погрузка: ${draft.loadingDate} ${draft.loadingTime}.`,
           type: 'success',
         },
         ...prev,
