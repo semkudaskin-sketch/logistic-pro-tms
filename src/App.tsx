@@ -11,14 +11,55 @@ import { RouteCalculatorView } from './components/RouteCalculatorView';
 
 type ActiveTab = 'dashboard' | 'trips' | 'fleet_drivers' | 'calculator';
 
+const STORAGE_TRUCKS_KEY = 'logistic_pro_tms_trucks_v1';
+const STORAGE_EVENTS_KEY = 'logistic_pro_tms_events_v1';
+
+function loadInitialTrucks(): TruckUnit[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_TRUCKS_KEY);
+    if (!raw) return INITIAL_TRUCKS;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : INITIAL_TRUCKS;
+  } catch {
+    return INITIAL_TRUCKS;
+  }
+}
+
+function loadInitialEvents(): DispatchEvent[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_EVENTS_KEY);
+    if (!raw) return INITIAL_EVENTS;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : INITIAL_EVENTS;
+  } catch {
+    return INITIAL_EVENTS;
+  }
+}
+
 export function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [userName, setUserName] = useState('Старший логист');
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
-  const [trucks, setTrucks] = useState<TruckUnit[]>(INITIAL_TRUCKS);
-  const [events, setEvents] = useState<DispatchEvent[]>(INITIAL_EVENTS);
+  const [trucks, setTrucks] = useState<TruckUnit[]>(loadInitialTrucks);
+  const [events, setEvents] = useState<DispatchEvent[]>(loadInitialEvents);
   const [selectedTruckId, setSelectedTruckId] = useState<string | null>(null);
   const [prefillDraft, setPrefillDraft] = useState<Partial<NewTripDraft> | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_TRUCKS_KEY, JSON.stringify(trucks));
+    } catch {
+      // Игнорируем ошибку переполнения хранилища
+    }
+  }, [trucks]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_EVENTS_KEY, JSON.stringify(events));
+    } catch {
+      // Игнорируем ошибку переполнения хранилища
+    }
+  }, [events]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -113,22 +154,20 @@ export function App() {
 
   const handleDeleteTruck = (truckId: string) => {
     const target = trucks.find((t) => t.id === truckId);
-    const nowTime = new Date().toTimeString().slice(0, 5);
 
     setTrucks((prev) => prev.filter((t) => t.id !== truckId));
     if (selectedTruckId === truckId) {
       setSelectedTruckId(null);
     }
     if (target) {
-      setEvents((prev) => [
-        {
-          id: `ev-${Date.now()}`,
-          time: nowTime,
-          text: `Машина ${target.tractorPlate} (${target.driverName}) удалена из списка парка.`,
-          type: 'warning',
-        },
-        ...prev,
-      ]);
+      const plateNeedle = target.tractorPlate.toLowerCase();
+      const driverNeedle = target.driverName.toLowerCase();
+      setEvents((prev) =>
+        prev.filter((ev) => {
+          const textLower = ev.text.toLowerCase();
+          return !textLower.includes(plateNeedle) && !textLower.includes(driverNeedle);
+        })
+      );
     }
   };
 
