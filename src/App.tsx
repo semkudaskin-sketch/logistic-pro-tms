@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Truck, LayoutDashboard, Calculator, LogOut } from 'lucide-react';
+import { Truck, LayoutDashboard, Calculator, LogOut, Users } from 'lucide-react';
 import { INITIAL_EVENTS, INITIAL_TRUCKS } from './data/mockFleet';
 import { DispatchEvent, TruckUnit } from './types/tms';
 import { fetchWialonPositions } from './services/wialonService';
 import { LoginScreen } from './components/LoginScreen';
 import { DashboardView } from './components/DashboardView';
 import { FleetView, NewTripDraft } from './components/FleetView';
+import { DriversAndFleetView } from './components/DriversAndFleetView';
 import { RouteCalculatorView } from './components/RouteCalculatorView';
 
-type ActiveTab = 'dashboard' | 'fleet' | 'calculator';
+type ActiveTab = 'dashboard' | 'trips' | 'fleet_drivers' | 'calculator';
 
 export function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -133,7 +134,7 @@ export function App() {
 
   const handleCreateTripFromCalc = (draft: Partial<NewTripDraft>) => {
     setPrefillDraft(draft);
-    setActiveTab('fleet');
+    setActiveTab('trips');
   };
 
   if (!isAuthenticated) {
@@ -182,17 +183,33 @@ export function App() {
 
               <button
                 type="button"
-                onClick={() => setActiveTab('fleet')}
+                onClick={() => setActiveTab('trips')}
                 className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition ${
-                  activeTab === 'fleet'
+                  activeTab === 'trips'
                     ? 'bg-indigo-50 text-indigo-700'
                     : 'text-slate-600 hover:bg-slate-100'
                 }`}
               >
                 <Truck className="w-4 h-4" />
-                <span>Машины и рейсы</span>
+                <span>Рейсы</span>
                 <span className="px-1.5 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-bold">
                   {activeTripsCount}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('fleet_drivers')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition ${
+                  activeTab === 'fleet_drivers'
+                    ? 'bg-indigo-50 text-indigo-700'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <Users className="w-4 h-4" />
+                <span>Машины и водители</span>
+                <span className="px-1.5 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold">
+                  {trucks.length}
                 </span>
               </button>
 
@@ -227,11 +244,11 @@ export function App() {
           </div>
         </div>
 
-        <div className="flex md:hidden border-t border-slate-100 px-2 py-1.5 gap-1 bg-slate-50/70">
+        <div className="flex md:hidden border-t border-slate-100 px-2 py-1.5 gap-1 bg-slate-50/70 overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab('dashboard')}
-            className={`flex-1 py-1.5 rounded-lg text-xs font-semibold ${
+            className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
               activeTab === 'dashboard' ? 'bg-indigo-600 text-white' : 'text-slate-600'
             }`}
           >
@@ -239,17 +256,26 @@ export function App() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('fleet')}
-            className={`flex-1 py-1.5 rounded-lg text-xs font-semibold ${
-              activeTab === 'fleet' ? 'bg-indigo-600 text-white' : 'text-slate-600'
+            onClick={() => setActiveTab('trips')}
+            className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
+              activeTab === 'trips' ? 'bg-indigo-600 text-white' : 'text-slate-600'
             }`}
           >
-            Машины ({activeTripsCount})
+            Рейсы ({activeTripsCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('fleet_drivers')}
+            className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
+              activeTab === 'fleet_drivers' ? 'bg-indigo-600 text-white' : 'text-slate-600'
+            }`}
+          >
+            Парк ({trucks.length})
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('calculator')}
-            className={`flex-1 py-1.5 rounded-lg text-xs font-semibold ${
+            className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
               activeTab === 'calculator' ? 'bg-indigo-600 text-white' : 'text-slate-600'
             }`}
           >
@@ -264,21 +290,31 @@ export function App() {
             trucks={trucks}
             events={events}
             userName={userName}
-            onNavigateFleet={() => setActiveTab('fleet')}
+            onNavigateFleet={() => setActiveTab('trips')}
             onNavigateCalculator={() => setActiveTab('calculator')}
           />
         )}
 
-        {activeTab === 'fleet' && (
+        {activeTab === 'trips' && (
           <FleetView
             trucks={trucks}
             selectedTruckId={selectedTruckId}
             onSelectTruck={setSelectedTruckId}
             onAssignTrip={handleAssignTrip}
-            onAddTruck={handleAddTruck}
-            onDeleteTruck={handleDeleteTruck}
             prefillDraft={prefillDraft}
             onClearPrefill={() => setPrefillDraft(null)}
+          />
+        )}
+
+        {activeTab === 'fleet_drivers' && (
+          <DriversAndFleetView
+            trucks={trucks}
+            onAddTruck={handleAddTruck}
+            onDeleteTruck={handleDeleteTruck}
+            onOpenTripForTruck={(truckId) => {
+              setPrefillDraft({ truckId });
+              setActiveTab('trips');
+            }}
           />
         )}
 

@@ -9,8 +9,6 @@ import {
   Radio,
   Calendar,
   Package,
-  Trash2,
-  UserPlus,
 } from 'lucide-react';
 import { ThermoMode, TruckStatus, TruckUnit } from '../types/tms';
 import { FleetMap } from './FleetMap';
@@ -33,8 +31,6 @@ interface FleetViewProps {
   selectedTruckId: string | null;
   onSelectTruck: (id: string | null) => void;
   onAssignTrip: (draft: NewTripDraft) => void;
-  onAddTruck: (truck: TruckUnit) => void;
-  onDeleteTruck: (truckId: string) => void;
   prefillDraft?: Partial<NewTripDraft> | null;
   onClearPrefill?: () => void;
 }
@@ -65,8 +61,6 @@ export const FleetView: React.FC<FleetViewProps> = ({
   selectedTruckId,
   onSelectTruck,
   onAssignTrip,
-  onAddTruck,
-  onDeleteTruck,
   prefillDraft,
   onClearPrefill,
 }) => {
@@ -74,18 +68,6 @@ export const FleetView: React.FC<FleetViewProps> = ({
   const [query, setQuery] = useState('');
   const [viewMode, setViewMode] = useState<'both' | 'list' | 'map'>('both');
   const [modalOpen, setModalOpen] = useState(false);
-
-  const [addUnitOpen, setAddUnitOpen] = useState(false);
-  const [newUnit, setNewUnit] = useState({
-    tractorPlate: '',
-    trailerPlate: '',
-    bodyType: 'Рефрижератор' as 'Рефрижератор' | 'Тентованный полуприцеп',
-    model: 'КамАЗ 5490 + Schmitz Cargobull SKO24',
-    driverName: '',
-    driverPhone: '+7 (900) 000-00-00',
-    origin: 'Новокузнецк',
-    wialonTrackerId: `WL-${Math.floor(410000 + Math.random() * 89000)}`,
-  });
 
   const defaultIdleTruck = useMemo(
     () => trucks.find((t) => t.status === 'idle')?.id || trucks[0]?.id || '',
@@ -164,117 +146,8 @@ export const FleetView: React.FC<FleetViewProps> = ({
     if (onClearPrefill) onClearPrefill();
   };
 
-  const handleCreateUnit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newUnit.tractorPlate.trim() || !newUnit.driverName.trim()) return;
-
-    const created: TruckUnit = {
-      id: `tr-${Date.now()}`,
-      tractorPlate: newUnit.tractorPlate.trim().toUpperCase(),
-      trailerPlate: newUnit.trailerPlate.trim().toUpperCase() || '—',
-      bodyType: newUnit.bodyType,
-      model: newUnit.model.trim() || 'Тягач + полуприцеп',
-      driverName: newUnit.driverName.trim(),
-      driverPhone: newUnit.driverPhone.trim() || '—',
-      status: 'idle',
-      origin: newUnit.origin.trim() || 'Москва',
-      destination: 'Свободен',
-      plannedUnloadAt: '—',
-      progressPercent: 0,
-      speedKmh: 0,
-      coords: [55.7558, 37.6173],
-      wialonTrackerId: newUnit.wialonTrackerId.trim() || 'WL-999000',
-      thermoEnabled: false,
-      thermoMode: 'off',
-      trips: [],
-    };
-
-    onAddTruck(created);
-    setNewUnit((prev) => ({
-      ...prev,
-      tractorPlate: '',
-      trailerPlate: '',
-      driverName: '',
-      wialonTrackerId: `WL-${Math.floor(410000 + Math.random() * 89000)}`,
-    }));
-    setAddUnitOpen(false);
-  };
-
   return (
     <div className="space-y-5">
-      <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-xs space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs font-semibold text-slate-700">
-            Управление составом: добавление новой машины или водителя
-          </div>
-          <button
-            type="button"
-            onClick={() => setAddUnitOpen((v) => !v)}
-            className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 transition"
-          >
-            <UserPlus className="w-3.5 h-3.5" />
-            <span>{addUnitOpen ? 'Скрыть форму' : '+ Добавить машину / водителя'}</span>
-          </button>
-        </div>
-
-        {addUnitOpen && (
-          <form
-            onSubmit={handleCreateUnit}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 pt-2 border-t border-slate-100"
-          >
-            <input
-              type="text"
-              required
-              placeholder="Госномер тягача (А111ВС 42)"
-              value={newUnit.tractorPlate}
-              onChange={(e) => setNewUnit({ ...newUnit, tractorPlate: e.target.value })}
-              className="px-3 py-2 text-xs border border-slate-300 rounded-xl"
-            />
-            <input
-              type="text"
-              placeholder="Госномер П/П"
-              value={newUnit.trailerPlate}
-              onChange={(e) => setNewUnit({ ...newUnit, trailerPlate: e.target.value })}
-              className="px-3 py-2 text-xs border border-slate-300 rounded-xl"
-            />
-            <input
-              type="text"
-              required
-              placeholder="ФИО водителя"
-              value={newUnit.driverName}
-              onChange={(e) => setNewUnit({ ...newUnit, driverName: e.target.value })}
-              className="px-3 py-2 text-xs border border-slate-300 rounded-xl"
-            />
-            <input
-              type="text"
-              placeholder="Модель (КамАЗ / Volvo...)"
-              value={newUnit.model}
-              onChange={(e) => setNewUnit({ ...newUnit, model: e.target.value })}
-              className="px-3 py-2 text-xs border border-slate-300 rounded-xl"
-            />
-            <select
-              value={newUnit.bodyType}
-              onChange={(e) =>
-                setNewUnit({
-                  ...newUnit,
-                  bodyType: e.target.value as 'Рефрижератор' | 'Тентованный полуприцеп',
-                })
-              }
-              className="px-3 py-2 text-xs border border-slate-300 rounded-xl bg-white"
-            >
-              <option value="Рефрижератор">Рефрижератор</option>
-              <option value="Тентованный полуприцеп">Тентованный полуприцеп</option>
-            </select>
-            <button
-              type="submit"
-              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-            >
-              Сохранить в парк
-            </button>
-          </form>
-        )}
-      </div>
-
       <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="flex flex-wrap items-center gap-2">
           {(
@@ -282,7 +155,7 @@ export const FleetView: React.FC<FleetViewProps> = ({
               { id: 'all', label: `Все (${trucks.length})` },
               {
                 id: 'active',
-                label: `В работе (${trucks.filter((t) => t.status === 'in_transit' || t.status === 'loading').length})`,
+                label: `В рейсе (${trucks.filter((t) => t.status === 'in_transit' || t.status === 'loading').length})`,
               },
               {
                 id: 'idle',
@@ -397,24 +270,11 @@ export const FleetView: React.FC<FleetViewProps> = ({
                     </div>
                     <div className="text-xs font-medium text-slate-700 mt-1">{truck.model}</div>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${badge.classes}`}
-                    >
-                      {badge.label}
-                    </span>
-                    <button
-                      type="button"
-                      title="Удалить машину"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteTruck(truck.id);
-                      }}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
+                  <span
+                    className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${badge.classes}`}
+                  >
+                    {badge.label}
+                  </span>
                 </div>
 
                 <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-600">
@@ -604,19 +464,11 @@ export const FleetView: React.FC<FleetViewProps> = ({
               </div>
             </div>
 
-            <div className="pt-4 mt-6 border-t border-slate-100 flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => onDeleteTruck(selectedTruck.id)}
-                className="px-4 py-2.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold flex items-center gap-1.5"
-              >
-                <Trash2 className="w-4 h-4" />
-                <span>Удалить машину</span>
-              </button>
+            <div className="pt-4 mt-6 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => onSelectTruck(null)}
-                className="flex-1 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold"
+                className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold"
               >
                 Закрыть панель
               </button>
