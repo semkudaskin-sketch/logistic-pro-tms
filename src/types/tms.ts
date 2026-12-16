@@ -1,6 +1,6 @@
 export type TruckStatus = 'in_transit' | 'loading' | 'delayed' | 'idle';
 
-export type ThermoMode = 'frozen' | 'chilled' | 'heated' | 'off';
+export type ThermoMode = 'frozen' | 'chilled' | 'heated' | 'warm' | 'off';
 
 export interface TripRecord {
   id: string;
