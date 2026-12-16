@@ -36,7 +36,8 @@ export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
   const [avgSpeedKmh, setAvgSpeedKmh] = useState(68);
   const [cargo, setCargo] = useState('Замороженная продукция');
   const [weightTons, setWeightTons] = useState(18);
-  const [plannedUnloadAt, setPlannedUnloadAt] = useState('2026-12-18 18:00');
+  const [unloadingDate, setUnloadingDate] = useState('2026-12-18');
+  const [unloadingTime, setUnloadingTime] = useState('18:00');
 
   // Расход топлива тягача и ХОУ
   const [fuelConsumptionPer100Km, setFuelConsumptionPer100Km] = useState(31);
@@ -137,10 +138,7 @@ export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
     }
   };
 
-  // Расчёт по режиму труда и отдыха (РТО):
-  // 1. Чистое время за рулём по средней скорости
-  // 2. Короткие паузы 45 мин (0.75 ч) после каждых 4.5 ч вождения
-  // 3. Суточный отдых 11 ч за каждые 9 ч вождения (если рейс длиннее одного рабочего дня)
+  // Расчёт по режиму труда и отдыха (РТО)
   const drivingHours = distanceKm / Math.max(20, avgSpeedKmh);
   const shortBreaksCount = Math.max(0, Math.ceil(drivingHours / 4.5) - 1);
   const shortBreaksHours = shortBreaksCount * 0.75;
@@ -169,7 +167,9 @@ export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
       destination,
       cargo,
       weightTons,
-      plannedUnloadAt,
+      unloadingDate,
+      unloadingTime,
+      plannedUnloadAt: `${unloadingDate} ${unloadingTime}`.trim(),
       thermoEnabled,
       thermoMode: thermoEnabled ? (targetTempC <= 0 ? 'frozen' : 'chilled') : 'off',
       targetTempC,
@@ -334,7 +334,6 @@ export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
           </div>
         </div>
 
-        {/* ЗП водителя за сутки / смену */}
         <div className="p-4 rounded-xl bg-emerald-50/50 border border-emerald-200/80 space-y-3">
           <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
             <Wallet className="w-4 h-4 text-emerald-700" />
@@ -370,7 +369,6 @@ export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
           </div>
         </div>
 
-        {/* Топливо и ХОУ */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -438,7 +436,6 @@ export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
           )}
         </div>
 
-        {/* Платные дороги */}
         <div className="p-4 rounded-xl bg-amber-50/50 border border-amber-200/80 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer">
@@ -489,7 +486,7 @@ export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Груз</label>
             <input
@@ -501,13 +498,24 @@ export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              Плановая выгрузка
+              Дата выгрузки
             </label>
             <input
-              type="text"
-              value={plannedUnloadAt}
-              onChange={(e) => setPlannedUnloadAt(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"
+              type="date"
+              value={unloadingDate}
+              onChange={(e) => setUnloadingDate(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Время выгрузки
+            </label>
+            <input
+              type="time"
+              value={unloadingTime}
+              onChange={(e) => setUnloadingTime(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-white"
             />
           </div>
         </div>
@@ -524,7 +532,6 @@ export const RouteCalculatorView: React.FC<RouteCalculatorViewProps> = ({
             {origin} → {destination}
           </div>
 
-          {/* Блок прохождения маршрута по РТО */}
           <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 space-y-2 text-xs">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-indigo-950 flex items-center gap-1.5">
