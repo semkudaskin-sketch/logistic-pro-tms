@@ -74,7 +74,9 @@ export function App() {
           trips: [
             newTrip,
             ...tr.trips.map((old) =>
-              old.status === 'active' ? { ...old, status: 'completed' as const, progressPercent: 100 } : old
+              old.status === 'active'
+                ? { ...old, status: 'completed' as const, progressPercent: 100 }
+                : old
             ),
           ],
         };
@@ -88,6 +90,41 @@ export function App() {
           time: nowTime,
           text: `Назначен новый рейс: сцепке ${assignedLabel} (${draft.weightTons} т).`,
           type: 'success',
+        },
+        ...prev,
+      ]);
+    }
+  };
+
+  const handleAddTruck = (newTruck: TruckUnit) => {
+    const nowTime = new Date().toTimeString().slice(0, 5);
+    setTrucks((prev) => [newTruck, ...prev]);
+    setEvents((prev) => [
+      {
+        id: `ev-${Date.now()}`,
+        time: nowTime,
+        text: `Добавлена машина ${newTruck.tractorPlate} (${newTruck.model}), водитель: ${newTruck.driverName}.`,
+        type: 'info',
+      },
+      ...prev,
+    ]);
+  };
+
+  const handleDeleteTruck = (truckId: string) => {
+    const target = trucks.find((t) => t.id === truckId);
+    const nowTime = new Date().toTimeString().slice(0, 5);
+
+    setTrucks((prev) => prev.filter((t) => t.id !== truckId));
+    if (selectedTruckId === truckId) {
+      setSelectedTruckId(null);
+    }
+    if (target) {
+      setEvents((prev) => [
+        {
+          id: `ev-${Date.now()}`,
+          time: nowTime,
+          text: `Машина ${target.tractorPlate} (${target.driverName}) удалена из списка парка.`,
+          type: 'warning',
         },
         ...prev,
       ]);
@@ -238,6 +275,8 @@ export function App() {
             selectedTruckId={selectedTruckId}
             onSelectTruck={setSelectedTruckId}
             onAssignTrip={handleAssignTrip}
+            onAddTruck={handleAddTruck}
+            onDeleteTruck={handleDeleteTruck}
             prefillDraft={prefillDraft}
             onClearPrefill={() => setPrefillDraft(null)}
           />
